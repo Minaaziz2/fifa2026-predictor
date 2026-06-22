@@ -1,0 +1,43 @@
+{
+  "n_matches": 23311,
+  "n_rows": 22611,
+  "best_model": "logreg",
+  "best_accuracy": 0.5965,
+  "best_logloss": 0.8796,
+  "poisson": {
+    "home_R2": 0.2525,
+    "away_R2": 0.2315,
+    "home_RMSE": 1.3502,
+    "away_RMSE": 1.1175,
+    "outcome_accuracy": 0.6005
+  },
+  "deep_learning": null,
+  "tuning": null,
+  "leaderboard": [
+    {
+      "model": "logreg",
+      "accuracy": 0.5965,
+      "log_loss": 0.8796
+    },
+    {
+      "model": "random_forest",
+      "accuracy": 0.5985,
+      "log_loss": 0.8797
+    },
+    {
+      "model": "grad_boost",
+      "accuracy": 0.5992,
+      "log_loss": 0.8857
+    },
+    {
+      "model": "lightgbm",
+      "accuracy": 0.5943,
+      "log_loss": 0.8998
+    },
+    {
+      "model": "mlp_sklearn",
+      "accuracy": 0.5518,
+      "log_loss": 1.0071
+    }
+  ]
+}
