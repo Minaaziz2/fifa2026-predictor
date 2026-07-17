@@ -1,43 +1,61 @@
 {
-  "n_matches": 23311,
-  "n_rows": 22611,
+  "n_matches": 23384,
+  "n_rows": 22683,
   "best_model": "logreg",
-  "best_accuracy": 0.5965,
-  "best_logloss": 0.8796,
+  "best_accuracy": 0.5978,
+  "best_logloss": 0.8791,
   "poisson": {
-    "home_R2": 0.2525,
-    "away_R2": 0.2315,
-    "home_RMSE": 1.3502,
-    "away_RMSE": 1.1175,
-    "outcome_accuracy": 0.6005
+    "home_R2": 0.2545,
+    "away_R2": 0.232,
+    "home_RMSE": 1.3475,
+    "away_RMSE": 1.1223,
+    "outcome_accuracy": 0.6013
   },
-  "deep_learning": null,
-  "tuning": null,
+  "deep_learning": {
+    "accuracy": 0.0,
+    "log_loss": 0.8824545063947722
+  },
+  "tuning": {
+    "best_params": {
+      "n_estimators": 200,
+      "max_depth": 3,
+      "learning_rate": 0.02466652902385489,
+      "subsample": 0.6394357099862829,
+      "colsample_bytree": 0.8609930276676685,
+      "reg_lambda": 0.9799429863265386
+    },
+    "best_logloss": 0.8954889954290094
+  },
   "leaderboard": [
     {
       "model": "logreg",
-      "accuracy": 0.5965,
-      "log_loss": 0.8796
+      "accuracy": 0.5978,
+      "log_loss": 0.8791
     },
     {
       "model": "random_forest",
-      "accuracy": 0.5985,
-      "log_loss": 0.8797
+      "accuracy": 0.5982,
+      "log_loss": 0.8792
+    },
+    {
+      "model": "xgboost",
+      "accuracy": 0.6004,
+      "log_loss": 0.8831
     },
     {
       "model": "grad_boost",
-      "accuracy": 0.5992,
-      "log_loss": 0.8857
+      "accuracy": 0.5958,
+      "log_loss": 0.8872
     },
     {
       "model": "lightgbm",
-      "accuracy": 0.5943,
-      "log_loss": 0.8998
+      "accuracy": 0.5918,
+      "log_loss": 0.8982
     },
     {
       "model": "mlp_sklearn",
-      "accuracy": 0.5518,
-      "log_loss": 1.0071
+      "accuracy": 0.5603,
+      "log_loss": 1.0105
     }
   ]
 }

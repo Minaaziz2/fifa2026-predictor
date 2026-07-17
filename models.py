@@ -1,27 +1,3 @@
-"""
-Modelling layer: classical ML, deep learning, and a Poisson goals model.
-
-Two complementary heads:
-
-  A) CLASSIFIER  — predicts P(Home win), P(Draw), P(Away win).
-                   Scored with accuracy + log-loss + Brier (the right metrics
-                   for a 3-class problem; R² does NOT apply here).
-
-  B) REGRESSOR / POISSON — predicts the expected goals of each team. From the
-                   two Poisson means we (i) report R² / RMSE on goal counts and
-                   (ii) derive a full scoreline distribution -> match outcome.
-
-Validation uses TimeSeriesSplit (expanding window) because football data is
-temporal — a random K-fold would leak the future into the past.
-
-Optional heavy deps are imported lazily and degrade gracefully:
-  xgboost, lightgbm, optuna, tensorflow/keras.
-"""
-from __future__ import annotations
-
-from dataclasses import dataclass, field
-from typing import Any, Callable
-
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
@@ -32,11 +8,14 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from typing import Any, Callable # Import Callable
+from dataclasses import dataclass, field # Import dataclass and field
 
 from config import SETTINGS
 from feature_engineer import FeatureEngineer
 
 RESULT_CLASSES = ["A", "D", "H"]  # fixed order so probability columns are stable
+LABEL_TO_INT = {label: i for i, label in enumerate(RESULT_CLASSES)}
 
 
 # --------------------------------------------------------------------------- #
@@ -118,33 +97,65 @@ class MatchOutcomeClassifier:
 
     # ---- train + evaluate everything ----
     def fit(self, feat: pd.DataFrame) -> "MatchOutcomeClassifier":
-        X_tr, y_tr, X_te, y_te, _ = self._temporal_split(feat)
+        X_tr, y_tr_str, X_te, y_te_str, _ = self._temporal_split(feat)
+
+        # Convert string labels to integers for training
+        y_tr_int = np.array([LABEL_TO_INT[label] for label in y_tr_str])
+
         for name, model in self._candidates().items():
             try:
-                model.fit(X_tr, y_tr)
+                # Train with integer labels
+                model.fit(X_tr, y_tr_int)
+                # Predict probabilities using the model
                 proba = self._proba(model, X_te)
-                acc = accuracy_score(y_te, [RESULT_CLASSES[i] for i in proba.argmax(1)])
-                ll = log_loss(y_te, proba, labels=RESULT_CLASSES)
+
+                # Evaluate using original string labels for accuracy and log_loss
+                acc = accuracy_score(y_te_str, [RESULT_CLASSES[i] for i in proba.argmax(1)])
+                ll = log_loss(y_te_str, proba, labels=RESULT_CLASSES)
                 self.results.append(ModelResult(name, model, acc, ll, proba))
             except Exception as exc:  # keep going if one library misbehaves
                 print(f"[warn] {name} failed: {exc}")
-        # best = lowest log-loss (probability quality matters more than raw accuracy)
+               # best = lowest log-loss (probability quality matters more than raw accuracy)
         self.results.sort(key=lambda r: r.logloss)
         self.best = self.results[0] if self.results else None
         return self
 
+    # ---- results table used by pipeline + charts ----
+    def leaderboard(self) -> pd.DataFrame:
+        """Model comparison table, sorted best (lowest log-loss) first."""
+        return pd.DataFrame(
+            [{"model": r.name, "accuracy": r.accuracy, "log_loss": r.logloss}
+             for r in self.results]
+        )
+
     @staticmethod
     def _proba(model: Any, X: np.ndarray) -> np.ndarray:
-        """Return probabilities ordered exactly as RESULT_CLASSES."""
-        classes = list(getattr(model, "classes_", RESULT_CLASSES))
-        raw = model.predict_proba(X)
-        order = [classes.index(c) for c in RESULT_CLASSES]
-        return raw[:, order]
+        """Return probabilities ordered exactly as RESULT_CLASSES, handling missing classes."""
+        model_classes_raw = list(getattr(model, "classes_", []))
+        raw_proba = model.predict_proba(X)
 
-    def leaderboard(self) -> pd.DataFrame:
-        return pd.DataFrame(
-            [{"model": r.name, "accuracy": r.accuracy, "log_loss": r.logloss} for r in self.results]
-        )
+        ordered_proba = np.zeros((raw_proba.shape[0], len(RESULT_CLASSES)))
+
+        # Determine the type of classes the model reports
+        if model_classes_raw and isinstance(model_classes_raw[0], str):
+            # If model reports string classes, convert them to integer indices for lookup
+            model_classes_map = {label: i for i, label in enumerate(model_classes_raw)}
+            for i, class_label_str in enumerate(RESULT_CLASSES):
+                if class_label_str in model_classes_map:
+                    model_class_idx = model_classes_map[class_label_str]
+                    ordered_proba[:, i] = raw_proba[:, model_class_idx]
+        else:
+            # If model reports integer classes (or empty), proceed as before
+            for i, class_label_str in enumerate(RESULT_CLASSES):
+                class_label_int = LABEL_TO_INT[class_label_str]
+                try:
+                    model_class_idx = model_classes_raw.index(class_label_int)
+                    ordered_proba[:, i] = raw_proba[:, model_class_idx]
+                except ValueError:
+                    pass # This means the class was not found in model_classes_raw, which is handled by zeros
+        row_sums = ordered_proba.sum(axis=1, keepdims=True)
+        row_sums[row_sums == 0] = 1.0          # avoid divide-by-zero
+        return ordered_proba / row_sums
 
 
 # --------------------------------------------------------------------------- #
@@ -161,7 +172,9 @@ def tune_gradient_model(feat: pd.DataFrame, n_trials: int = 40) -> dict[str, Any
         return None
 
     feat = feat.sort_values("date").reset_index(drop=True)
-    X, y = feat[FeatureEngineer.FEATURE_COLS].values, feat["result"].values
+    X, y_str = feat[FeatureEngineer.FEATURE_COLS].values, feat["result"].values
+    # Convert string labels to integers for Optuna tuning with XGBoost
+    y_int = np.array([LABEL_TO_INT[label] for label in y_str])
     tscv = TimeSeriesSplit(n_splits=4)
 
     def objective(trial: "optuna.Trial") -> float:
@@ -177,9 +190,11 @@ def tune_gradient_model(feat: pd.DataFrame, n_trials: int = 40) -> dict[str, Any
         for tr, va in tscv.split(X):
             clf = XGB(objective="multi:softprob", num_class=3, eval_metric="mlogloss",
                       n_jobs=-1, random_state=SETTINGS.random_state, **params)
-            clf.fit(X[tr], y[tr])
-            scores.append(log_loss(y[va], clf.predict_proba(X[va]),
-                                   labels=sorted(np.unique(y))))
+            clf.fit(X[tr], y_int[tr])
+            # log_loss expects original string labels or labels in the `labels` argument.
+            # Here `y_int[va]` are integers, and `np.unique(y)` should be `[0, 1, 2]`.
+            scores.append(log_loss(y_str[va], clf.predict_proba(X[va]),
+                                   labels=RESULT_CLASSES)) # Use RESULT_CLASSES here
         return float(np.mean(scores))
 
     study = optuna.create_study(direction="minimize")
@@ -217,10 +232,11 @@ class DeepOutcomeModel:
         feat = feat.sort_values("date").reset_index(drop=True)
         cut = int(len(feat) * (1 - self.s.test_fraction))
         cols = FeatureEngineer.FEATURE_COLS
-        y_map = {"A": 0, "D": 1, "H": 2}
+        # Use the LABEL_TO_INT mapping
         X = self.scaler.fit_transform(feat[cols].values)
-        y = feat["result"].map(y_map).values
-        X_tr, X_te, y_tr, y_te = X[:cut], X[cut:], y[:cut], y[cut:]
+        y_str = feat["result"].values
+        y_int = np.array([LABEL_TO_INT[label] for label in y_str])
+        X_tr, X_te, y_tr_int, y_te_int = X[:cut], X[cut:], y_int[:cut], y_int[cut:]
 
         tf.random.set_seed(self.s.random_state)
         net = models.Sequential([
@@ -234,13 +250,13 @@ class DeepOutcomeModel:
         net.compile(optimizer=tf.keras.optimizers.Adam(1e-3),
                     loss="sparse_categorical_crossentropy", metrics=["accuracy"])
         es = callbacks.EarlyStopping(patience=15, restore_best_weights=True, monitor="val_loss")
-        self.history = net.fit(X_tr, y_tr, validation_split=0.15, epochs=200,
+        self.history = net.fit(X_tr, y_tr_int, validation_split=0.15, epochs=200,
                                batch_size=128, callbacks=[es], verbose=0)
         self.model = net
 
         proba = net.predict(X_te, verbose=0)
-        acc = accuracy_score(y_te, proba.argmax(1))
-        ll = log_loss(y_te, proba, labels=[0, 1, 2])
+        acc = accuracy_score(y_str[cut:], proba.argmax(1)) # Compare with original string labels
+        ll = log_loss(y_str[cut:], proba, labels=RESULT_CLASSES) # Log loss expects original string labels
         return {"accuracy": float(acc), "log_loss": float(ll)}
 
 
